@@ -257,7 +257,7 @@ class PcaPage:
         scr.set_style_bg_color(u.C(u.BG), 0)
         self.scr = scr
 
-        u.mk_label(scr, "PWM", 6, 2, u.TEXT, u.ZH)
+        u.mk_label(scr, "PixelLab PWM", 6, 2, u.TEXT, u.ZH)
         self._sub_lb = u.mk_label(scr, "PCA9685", 6, 21, u.TEXT3, u.ZH)
         self._status_lb = u.mk_label(scr, "待機", 0, 5, u.TEXT3, u.ZH)
         try:
@@ -636,7 +636,7 @@ class PcaPage:
 _page = PcaPage()
 
 
-@register(id="pixel_lab_pca", title="PWM", icon="gauge",
+@register(id="pixel_lab_pca", title="PixelLab PWM", icon="gauge",
           desc="PCA9685 PWM", order=1, accent=0xD97706)
 def build():
     return _page.build()

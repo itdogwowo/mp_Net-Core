@@ -136,10 +136,14 @@ def _register_pca(i2c, addr, item, pca_list):
     """
     try:
         pca = PCA9685(i2c, address=addr)
-        pca.freq(1000)
     except Exception as e:
         get_log().error("PCA9685@{} init error: {}".format(hex(addr), e))
         return None
+    try:
+        pca.freq(1000)
+    except Exception as e:
+        # 開機時還沒接板：保留 0x70 placeholder，之後掃描到才寫得進去。
+        get_log().warn("PCA9685@{} freq err (placeholder): {}".format(hex(addr), e))
     ctrl = _make_controller(pca, item)
     pca_list.append(ctrl)
     return ctrl
@@ -162,7 +166,8 @@ def _scan_and_register(i2c, i2c_idx, item, pca_list, sysbus):
     這裡一定要「先逐一對實體位址寫入重設」, 之後 0x70 才會被 ACK; 若直接對
     0x70 初始化, 在 ALLCALL 已被關掉的板子上會靜默失敗 (ENODEV / 不亮燈)。
 
-    線上完全沒板子時不建 0x70, 避免每幀對不存在的位址刷 ENODEV。
+    線上完全沒板子時仍建 0x70 placeholder：之後掃描到板子時 PixelLab 才能
+    用 set_address() 切到 0x40/0x41；寫入不存在的位址由 PCA9685.show 吸收。
 
     回傳 (0x70 controller / None, {實體位址: 喚醒用的 PCA9685})。
     第二個回傳值讓 `init_pca9685` 的 UI 控制表**重用**這些物件，不再多寫一次 I2C。
@@ -174,8 +179,11 @@ def _scan_and_register(i2c, i2c_idx, item, pca_list, sysbus):
     get_log().info("I2C devices (bus {} excl 0x70): {}".format(
         i2c_idx, [hex(a) for a in found]))
     if not found:
-        get_log().warn("PCA9685: no physical device found — skip 0x70 broadcast")
-        return None, {}
+        # 不要在開機時整個跳過：保留 0x70 placeholder，否則之後掃描到板子，
+        # pca9685_ctl 有目標、pca9685_list 卻沒有 controller，PixelLab 無法套用。
+        get_log().warn("PCA9685: no physical device — keep 0x70 placeholder")
+        bcast = _register_pca(i2c, _PCA_ALL_CALL, item, pca_list)
+        return bcast, {}
 
     # 1. 逐一喚醒實體板 (保留 ALLCALL), 不註冊成 controller
     wake = {}
