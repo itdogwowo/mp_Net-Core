@@ -569,7 +569,12 @@ class PcaPage:
 
     def on_confirm(self):
         if not self._in_area:
-            # 第一層：enter 進入目前選中的區域；掃描是動作，直接觸發。
+            # 掃描是動作，不進入區域；保持第一層，掃完可立刻用左右切換目標。
+            if self._focus == 2:
+                self._do_scan()
+                self._paint_focus()
+                return None
+            # 目標清單 / LED 區才是「進入區域」。
             self._in_area = 1
             if self._focus == 1:
                 # 剛進入 LED 選取時仍視為 ALL；滾動才標記特定通道。
@@ -577,8 +582,6 @@ class PcaPage:
                 st = c.state()
                 st["ch"] = ALL_CH
                 c.touch()
-            if self._focus == 2:
-                self._do_scan()
             self._paint_focus()
             return None
         if self._focus == 0:
