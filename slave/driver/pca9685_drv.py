@@ -13,6 +13,8 @@ pca9685_drv.py — PCA9685 PWM pixel 管理 (走 I2C)
   - address=["0xFF"] 時只建 **一個** 0x70 廣播 controller（不要每顆板子各建一個，
     否則每幀會先廣播一次、再逐板寫一次，I2C 流量直接翻倍）。
   - address=["0x40"] 時只建那一顆。
+  - 完全沒給 address 時**不建立任何 playback controller**（UI 的
+    `pca9685_ctl` 仍可掃描/控制，但 PixelStreamer 不會有這顆 Object）。
 
 `pca9685_ctl` 是 **UI 控制端** 的清單：一個「控制目標」= 一個 record，裡面是
 實際的 PCA9685 物件（`pca.buf[ch] = value; pca.show()`）。它和播放端分開，因為
@@ -222,15 +224,6 @@ def init_pca9685(sysbus=None):
     # ── 1. 播放端 controller（行為與舊版完全相同）────────────────────
     for i2c_idx, item, addrs in items:
         i2c = i2c_list[i2c_idx]
-
-        # 沒給 address → 該匯流排上的全部（快取），排除 0x70（舊行為）
-        if not addrs:
-            found = [a for a in _found_on_bus(sysbus, i2c_idx)
-                     if a != _PCA_ALL_CALL]
-            get_log().info("I2C devices (bus {}): {}".format(
-                i2c_idx, [hex(a) for a in found]))
-            for addr in found:
-                _register_pca(i2c, addr, item, pca_list)
 
         has_auto = _PCA_AUTO_SCAN in addrs
         seen = set()
