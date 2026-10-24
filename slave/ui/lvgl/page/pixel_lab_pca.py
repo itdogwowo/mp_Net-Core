@@ -1,4 +1,4 @@
-# ui/lvgl/page/pixel_lab_pca.py — PixelLab PCA（仿晶片直放、2×8、目標/掃描）
+# ui/lvgl/page/pixel_lab_pca.py — PWM（仿晶片直放、2×8、目標/掃描）
 #
 # 版面：
 #   左：目標清單（固定高度、可捲動）＋ 清單外的獨立「掃描」按鈕
@@ -257,7 +257,7 @@ class PcaPage:
         scr.set_style_bg_color(u.C(u.BG), 0)
         self.scr = scr
 
-        u.mk_label(scr, "PixelLab PCA", 6, 2, u.TEXT, u.ZH)
+        u.mk_label(scr, "PWM", 6, 2, u.TEXT, u.ZH)
         self._sub_lb = u.mk_label(scr, "PCA9685", 6, 21, u.TEXT3, u.ZH)
         self._status_lb = u.mk_label(scr, "待機", 0, 5, u.TEXT3, u.ZH)
         try:
@@ -465,7 +465,8 @@ class PcaPage:
             p = base
             if isinstance(pcts, (list, tuple)) and i < len(pcts):
                 p = c.pct(pcts[i])
-            # 亮色跟游標；但「ALL」顯示呼吸 base，不是 selected 閃爍。
+            # 亮色跟游標；ALL 顯示呼吸 base；單選其他格顯示 0（關閉），
+            # 只有選中格顯示 selected 閃爍。
             is_cur = (cur == CURSOR_ALL) or (i == cur)
             if cur != CURSOR_ALL and i == cur:
                 p = sel
@@ -635,8 +636,8 @@ class PcaPage:
 _page = PcaPage()
 
 
-@register(id="pixel_lab_pca", title="PixelLab PCA", icon="gauge",
-          desc="PCA9685", order=1, accent=0xD97706)
+@register(id="pixel_lab_pca", title="PWM", icon="gauge",
+          desc="PCA9685 PWM", order=1, accent=0xD97706)
 def build():
     return _page.build()
 

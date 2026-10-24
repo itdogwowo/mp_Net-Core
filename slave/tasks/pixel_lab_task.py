@@ -653,10 +653,14 @@ class PixelLabTask(Task):
         w_base = (base >> 4) & 0xFF
         w_sel = (sv >> 4) & 0xFF
         try:
-            for i in range(PCA_CH):
-                view[((start_cell + i) << 2) + 3] = w_base
-            # ALL = 16 通道一起呼吸（base）；閃爍只套在單一選取通道。
-            if not all_ch:
+            if all_ch:
+                # ALL = 16 通道一起呼吸（base）。
+                for i in range(PCA_CH):
+                    view[((start_cell + i) << 2) + 3] = w_base
+            else:
+                # 單選 = 其他 15 格關閉；只有選中的那一格閃爍。
+                for i in range(PCA_CH):
+                    view[((start_cell + i) << 2) + 3] = 0
                 view[((start_cell + ch) << 2) + 3] = w_sel
         except Exception as e:
             get_log().warn("[Lab] pca fill err: {}".format(e))
@@ -682,7 +686,8 @@ class PixelLabTask(Task):
             pcts = [base_pct] * PCA_CH
             sel_pct = 0
         else:
-            pcts = [base_pct] * PCA_CH
+            # 單選時其他格是 0（關閉），不是 base。
+            pcts = [0] * PCA_CH
             pcts[ch] = 100 if sv else 0
             sel_pct = 100 if sv else 0
         name = "0x{:02X}".format(addr)
