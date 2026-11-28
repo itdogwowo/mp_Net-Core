@@ -1,7 +1,7 @@
 {
   "_help": "只改這幾個。改完上傳到 /remote_config.json，重開機生效。數值可用 0x 開頭。",
 
-  "buttons": { "a_pin": 13, "b_pin": 12 },
+  "buttons": { "a_pin": 13, "b_pin": 12, "c_pin": 11 },
 
   "channel": 6,
 
@@ -15,14 +15,15 @@
   "_spoof_mac_help": "只有 address_mode=spoof 時使用：舊 Mon 的真 MAC。舊面板必須關機。",
 
   "peer": {
-    "mac": "a0f262eaeb04",
-    "cid": "0xEB04"
+    "mac": "a0f262eaf58c",
+    "cid": "0xF58C"
   },
-  "_peer_help": "peer = fastLED Master（被控端）。cid 是它的 node CID（0xEB04），不是 0x0101。",
+  "_peer_help": "peer = fastLED Master（被控端）。cid 是它的 node CID（0xF58C），不是 0x0101。",
 
   "mode": {
-    "_help": "a = 按鈕A 的固定模式；step = 按鈕B 的增量（通常 1）。",
+    "_help": "a = 按鈕A 的固定模式；c = 按鈕C 的固定模式；step = 按鈕B 的增量（通常 1）。",
     "a": "0x0200",
+    "c": "0x0203",
     "step": 1
   },
 

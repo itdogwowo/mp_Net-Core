@@ -1,8 +1,9 @@
-# main.py — 兩鍵模式遙控器（最簡版 / NC4 / ESP-NOW）
+# main.py — 三鍵模式遙控器（最簡版 / NC4 / ESP-NOW）
 # ══════════════════════════════════════════════════════════════════════
-# 兩顆按鈕（邏輯與舊版 C6 相同）：
+# 三顆按鈕（邏輯與舊版 C6 相同）：
 #   按鈕A：MODE_SET 0x0200（可動模式 = mode_type 2 / mode_id 0）
 #   按鈕B：目前值 + 1（16-bit 合併 id 直接 +1；本地推進，不等對方回報）
+#   按鈕C：MODE_SET 0x0203（固定；出廠 GPIO11）
 #
 # 開機只做：
 #   ① ESP-NOW → 設頻道
@@ -99,8 +100,9 @@ _load_config()
 
 # ── 按鈕 ─────────────────────────────────────────────────────────
 _b = _sec("buttons")
-BTN_A_PIN = _int(_b.get("a_pin"), 11)
+BTN_A_PIN = _int(_b.get("a_pin"), 13)
 BTN_B_PIN = _int(_b.get("b_pin"), 12)
+BTN_C_PIN = _int(_b.get("c_pin"), 11)
 DEBOUNCE_MS = 30
 
 # ── 頻道 ─────────────────────────────────────────────────────────
@@ -134,6 +136,7 @@ PEER_CID = _num(_p.get("cid"))
 # ── 模式 ─────────────────────────────────────────────────────────
 _mo = _sec("mode")
 MOVABLE_MODE = _int(_mo.get("a"), 0x0200) & 0xFFFF
+MODE_C = _int(_mo.get("c"), 0x0203) & 0xFFFF
 STEP = _int(_mo.get("step"), 1)
 # 對方真實起始是 0x0100（LED 組）；0x0000 是 DEV/UNKNOWN。
 # 未知時以 0x0100 為基準，B 第一次送 0x0101（不是 0x0201）。
@@ -728,12 +731,16 @@ def _check_pins():
         13: "GPIO13 = USB D+（C6/S3 的原生 USB 埠）",
         15: "GPIO15 = strapping",
     }
-    for tag, pin in (("A", BTN_A_PIN), ("B", BTN_B_PIN)):
+    for tag, pin in (("A", BTN_A_PIN), ("B", BTN_B_PIN), ("C", BTN_C_PIN)):
         if pin in reserved:
             print("⚠️ 按鈕{} 接 {} → {}".format(tag, pin, reserved[pin]))
-    if BTN_A_PIN == BTN_B_PIN:
-        print("❌ 兩顆按鈕接同一支腳 GPIO{} → 一顆鍵會同時觸發兩件事".format(BTN_A_PIN))
-        return False
+    used = {}
+    for tag, pin in (("A", BTN_A_PIN), ("B", BTN_B_PIN), ("C", BTN_C_PIN)):
+        if pin in used:
+            print("❌ 按鈕{} 與按鈕{} 接同一支腳 GPIO{} → 一顆鍵會同時觸發兩件事"
+                  .format(tag, used[pin], pin))
+            return False
+        used[pin] = tag
     return True
 
 
@@ -867,6 +874,7 @@ def boot():
     print("✅ 按鈕A（GPIO{}）→ 0x{:04X}（固定）".format(BTN_A_PIN, MOVABLE_MODE))
     print("✅ 按鈕B（GPIO{}）→ 目前值 +{}（本地推進，起始 0x{:04X}）".format(
         BTN_B_PIN, STEP, _current))
+    print("✅ 按鈕C（GPIO{}）→ 0x{:04X}（固定）".format(BTN_C_PIN, MODE_C))
     return True
 
 
@@ -875,12 +883,14 @@ def loop():
     try:
         a = Button(BTN_A_PIN)
         b = Button(BTN_B_PIN)
+        c = Button(BTN_C_PIN)
     except Exception as ex:
-        print("❌ 按鈕初始化失敗：{}（GPIO{} / GPIO{} 在這塊板子可用嗎？）".format(
-            ex, BTN_A_PIN, BTN_B_PIN))
+        print("❌ 按鈕初始化失敗：{}（GPIO{} / GPIO{} / GPIO{} 在這塊板子可用嗎？）"
+              .format(ex, BTN_A_PIN, BTN_B_PIN, BTN_C_PIN))
         return
-    print("[RUN] 待機中：A=GPIO{} / B=GPIO{}（Ctrl-C 後可打 listen()/refresh()）"
-          .format(BTN_A_PIN, BTN_B_PIN))
+    print("[RUN] 待機中：A=GPIO{} / B=GPIO{} / C=GPIO{}"
+          "（Ctrl-C 後可打 listen()/refresh()）"
+          .format(BTN_A_PIN, BTN_B_PIN, BTN_C_PIN))
     while True:
         if a.pressed():
             set_mode(MOVABLE_MODE, "A")
@@ -894,6 +904,8 @@ def loop():
                 print("[B] 發送前讀不到 → 用本地 0x{:04X}".format(_current))
             nxt = next_mode_of(_current)
             set_mode(nxt, "B")
+        if c.pressed():
+            set_mode(MODE_C, "C")
         _sleep_ms(5)
 
 
@@ -1130,7 +1142,8 @@ def pwm_led(idx, percent):
 def main():
     _leds_init()
     led_boot()
-    print("=== 兩鍵模式遙控器（A=0x{:04X} / B=+1）===".format(MOVABLE_MODE))
+    print("=== 三鍵模式遙控器（A=0x{:04X} / B=+{} / C=0x{:04X}）===".format(
+        MOVABLE_MODE, STEP, MODE_C))
     if not boot():
         led_ready(False)
         print("❌ 開機失敗（指示燈紅）")

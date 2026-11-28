@@ -1,8 +1,9 @@
-# 兩鍵模式遙控器（最簡版 / NC4 / ESP-NOW）
+# 三鍵模式遙控器（最簡版 / NC4 / ESP-NOW）
 
-> **用途**：兩顆按鈕、沒有螢幕的遙控器。
+> **用途**：三顆按鈕、沒有螢幕的遙控器。
 > **按鈕A** → `0x3105 MODE_SET 0x0200`（預設；type 2 / id 0）
 > **按鈕B** → 先 `0x3103` 讀對方目前模式，再 `+1`（只加 `mode_id`，不跨 `mode_type`：`0x0200 → 0x0201 → 0x0202 …`）
+> **按鈕C** → `0x3105 MODE_SET 0x0203`（固定；出廠 GPIO11）
 > **注意**：2026-10 這台 peer 的 `0x3107` 回報 `0x0200` = 摩打最快模式、`0x0202` = 可動模式；要「可動模式」請把 `mode.a` 改成 `0x0202`。
 > **驗證**：每次 SET 後確認 `0x3104`：第一次等 250ms；若回報仍是舊值，再等 500ms／1000ms 重試。有回覆就以對方為準，沒回覆就假設設定成功。
 > **不做**：不跑 slave 框架、不做 UI、不寫 flash、不依賴模式清單。
@@ -28,6 +29,7 @@
  └─ 主迴圈
       按鈕A → 0x3105(type=2, id=0, delay=0, bri=255)   ← 0x0200
       按鈕B → 先 0x3103 讀目前模式，再 0x3105(目前值 +1，只加 mode_id)  ← 0x0201, 0x0202…
+      按鈕C → 0x3105(type=2, id=3, delay=0, bri=255)   ← 0x0203（固定）
       每次 SET → 等 250ms → 0x3103 → 0x3104 比對
         · 有回覆且相同 → 確認成功
         · 有回覆但不同 → 以對方為準
@@ -192,14 +194,16 @@ Master 只接受**已配對 Mon**的控制；配對不是 FF，也不是隨便�
         ┌──────────── ESP32-S3 / C6 ─────────────┐
 按鈕A   │  GPIO13 ──┤ ├── GND                     │  內部上拉：按下 = 低電位
 按鈕B   │  GPIO12 ──┤ ├── GND                     │  去抖 30ms
+按鈕C   │  GPIO11 ──┤ ├── GND                     │  → 0x0203（固定）
         └──────────────────────────────────────────┘
 ```
 
-- 兩顆都直接接 GND，不需要外部電阻。
-- ⚠️ **GPIO12/13 是原生 USB 的 D-/D+**。按鈕接 12/13 會干擾那個 USB 埠；
+- 三顆都直接接 GND，不需要外部電阻。
+- ⚠️ **C6**：GPIO12/13 是原生 USB 的 D-/D+，接按鈕會干擾那個 USB 埠；
   燒錄／看 log 請用另一個 USB（UART）埠，或把按鈕換到 GPIO2/3。
+  （**S3** 的原生 USB 在 GPIO19/20，12/13 是一般 GPIO，開機那兩行 `⚠️ 按鈕A 接 13` 屬誤報。）
 - ⚠️ GPIO8（板載 RGB）、GPIO9（BOOT）、GPIO15 是 strapping，不建議當按鈕。
-- 本機目前 A=GPIO13、B=GPIO12；這兩支是 USB D+/D-，若 USB 不穩請換到 GPIO2/3。
+- 本機目前 A=GPIO13、B=GPIO12、C=GPIO11。
 
 ---
 
@@ -240,13 +244,13 @@ python3 -B -m mpremote connect /dev/cu.usbmodemXXXX \
 
 ```json
 {
-  "buttons": { "a_pin": 13, "b_pin": 12 },
+  "buttons": { "a_pin": 13, "b_pin": 12, "c_pin": 11 },
   "channel": 6,
   "my_cid": "0x0101",
   "address_mode": "own",
   "spoof_mac": "58e6c56d8a20",
   "peer": { "mac": "a0f262eaeb04", "cid": "0xEB04" },
-  "mode": { "a": "0x0200", "step": 1 },
+  "mode": { "a": "0x0200", "c": "0x0203", "step": 1 },
   "leds": [
     { "pin": 48, "brightness": 100 }
   ],
@@ -256,14 +260,14 @@ python3 -B -m mpremote connect /dev/cu.usbmodemXXXX \
 
 | 欄位 | 說明 |
 |---|---|
-| `buttons.a_pin` / `b_pin` | 兩顆按鈕 GPIO |
+| `buttons.a_pin` / `b_pin` / `c_pin` | 三顆按鈕 GPIO |
 | `channel` | 對方頻道（`null` = 掃 1..13） |
 | `my_cid` | **你的 Mon ID**（`0x0101`；`0x1016` payload） |
 | `address_mode` | `own` = 原廠 MAC（預設）；`spoof` = 冒充 `spoof_mac`；`ff` = `FF:FF:FF:FF:FF:FF` / `addr=0xFFFF` |
 | `spoof_mac` | 只有 `spoof` 模式用；舊 Mon 的真 MAC（`58e6…`） |
 | `peer.mac` | fastLED Master 的 MAC（`a0f262eaeb04`） |
 | `peer.cid` | Master 的 node CID（`0xEB04`）；**不是** `0x0101` |
-| `mode.a` / `step` | 按鈕A 的模式；按鈕B 的增量 |
+| `mode.a` / `mode.c` / `step` | 按鈕A 的模式、按鈕C 的模式；按鈕B 的增量 |
 | `leds` | 清單：`pin`（`null` 跳過）、`brightness` 0..100、可選 `active_low` |
 | `debug` | 印 TX/RX |
 

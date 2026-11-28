@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": 515,
+  "name": "sfx_close",
+  "index": 515,
+  "map": [],
+  "audio": {
+    "tracks": [
+      {"file": "MClose_44100_16_2.wav", "loop": false, "volume": 80, "start_ms": 0}
+    ],
+    "limit": 80
+  },
+  "delay_ms": 0,
+  "play_loop": 1,
+  "play_count": 1,
+  "play_interval": 0
+}
+

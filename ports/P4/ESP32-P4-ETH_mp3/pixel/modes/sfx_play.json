@@ -1,12 +1,12 @@
 {
   "version": 1,
-  "id": 3,
+  "id": 512,
   "name": "sfx_play",
-  "index": 3,
+  "index": 512,
   "map": [],
   "audio": {
     "tracks": [
-      {"file": "ME_44100_16_2.wav", "loop": false, "volume": 80, "start_ms": 0}
+      {"file": "MOpen_44100_16_2.wav", "loop": false, "volume": 80, "start_ms": 0}
     ],
     "limit": 80
   },

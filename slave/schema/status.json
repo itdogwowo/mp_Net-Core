@@ -12,7 +12,9 @@
       "cmd": "0x1102",
       "name": "STATUS_RSP",
       "payload": [
-        {"name": "status_json", "type": "str_u16len"}
+        {"name": "status_json", "type": "str_u16len"},
+        {"name": "more", "type": "u8"},
+        {"name": "timeout_ms", "type": "u16"}
       ]
     },
     {

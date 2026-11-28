@@ -3,9 +3,14 @@
 """SD 卡管理工具 (Mac / Windows)
 
 用法: python3 storage_tool.py
+
+macOS 需要 root 的操作（格式化 / 讀寫 raw 磁碟）會自動提權：
+  • 在終端機執行 → sudo 直接問密碼
+  • 在 IDE / 管線 / 沒有 TTY 執行 → 先試 /dev/tty，否則彈出 macOS 密碼視窗
+  • 自動化可用環境變數：SD_SUDO_PW=密碼 python3 storage_tool.py
 """
 
-import subprocess as SP, os, sys, json, re, time, hashlib, platform, shutil, ctypes
+import subprocess as SP, os, sys, json, re, time, hashlib, platform, shutil, ctypes, tempfile
 S=512; OS=platform.system()
 
 def I(msg,defv=""):
@@ -16,6 +21,87 @@ def I(msg,defv=""):
 
 def R(c): return SP.run(c,capture_output=True,text=True)
 def RS(c): return SP.run(c,capture_output=True,text=True,shell=True)
+
+# ── sudo（支援沒有 TTY 的情況）──
+# 由管線/IDE/自動化執行時 stdin 不是終端機，sudo 會拒絕輸入密碼。
+# 這時改用 SUDO_ASKPASS：先試 /dev/tty，不行才彈 macOS 密碼視窗。
+# 也可用環境變數 SD_SUDO_PW 提供密碼（自動化用，不會寫入磁碟）。
+_ASKPASS_PATH = os.path.join(tempfile.gettempdir(), "_sd_storage_askpass.sh")
+_ASKPASS_SH = r'''#!/bin/sh
+# SD 卡工具 sudo askpass（密碼不存在這個檔案裡）
+if [ -n "${SD_SUDO_PW-}" ]; then
+  printf '%s\n' "$SD_SUDO_PW"
+  exit 0
+fi
+if (exec </dev/tty) 2>/dev/null; then
+  printf '🔑 sudo 密碼: ' >&2
+  stty -echo </dev/tty 2>/dev/null
+  IFS= read -r _pw </dev/tty
+  stty echo </dev/tty 2>/dev/null
+  printf '\n' >&2
+  if [ -n "$_pw" ]; then printf '%s\n' "$_pw"; exit 0; fi
+fi
+if [ "$(uname -s 2>/dev/null)" = Darwin ] && command -v osascript >/dev/null 2>&1; then
+  _pw=$(osascript \
+    -e 'display dialog "SD 卡工具需要管理員權限，請輸入登入密碼：" default answer "" with hidden answer buttons {"取消","確定"} default button "確定" with title "SD 卡工具"' \
+    -e 'text returned of result' 2>/dev/null) || exit 1
+  if [ -n "$_pw" ]; then printf '%s\n' "$_pw"; exit 0; fi
+fi
+echo "askpass: 無法取得密碼（沒有終端機也沒有 GUI）" >&2
+exit 1
+'''
+
+def _askpass():
+    """建立（或更新）askpass 助手，回傳路徑"""
+    try:
+        if not os.path.exists(_ASKPASS_PATH) or open(_ASKPASS_PATH,encoding="utf-8").read()!=_ASKPASS_SH:
+            with open(_ASKPASS_PATH,"w",encoding="utf-8") as f: f.write(_ASKPASS_SH)
+            os.chmod(_ASKPASS_PATH,0o700)
+    except OSError:
+        pass
+    return _ASKPASS_PATH
+
+def _sudo_argv(argv):
+    """回傳 (cmd, env)：有 TTY 用原生提示，否則用 askpass"""
+    env=dict(os.environ)
+    if sys.stdin.isatty():
+        return ["sudo"]+argv, env
+    env["SUDO_ASKPASS"]=_askpass()
+    return ["sudo","-A"]+argv, env
+
+def _sudo(argv):
+    """執行需要 root 的指令（自動處理密碼輸入）"""
+    cmd,env=_sudo_argv(argv)
+    try:
+        return SP.run(cmd,capture_output=True,text=True,env=env)
+    except FileNotFoundError:
+        return SP.CompletedProcess(cmd,127,"","找不到 sudo")
+
+def _sudo_sh(cmdline,stdout_path=None,timeout=None):
+    """以 root 執行 shell 指令；stdout_path 指定的檔案仍由本使用者建立/擁有"""
+    env=dict(os.environ)
+    if sys.stdin.isatty():
+        cmd=["sudo","/bin/sh","-c",cmdline]
+    else:
+        env["SUDO_ASKPASS"]=_askpass()
+        cmd=["sudo","-A","/bin/sh","-c",cmdline]
+    try:
+        if stdout_path:
+            with open(stdout_path,"wb") as f:
+                r=SP.run(cmd,stdout=f,stderr=SP.PIPE,env=env,timeout=timeout)
+            return SP.CompletedProcess(cmd,r.returncode,"",(r.stderr or b"").decode("utf-8","replace"))
+        return SP.run(cmd,capture_output=True,text=True,env=env,timeout=timeout)
+    except FileNotFoundError:
+        return SP.CompletedProcess(cmd,127,"","找不到 sudo")
+
+def _sudo_err(msg):
+    """把 sudo 的失敗訊息轉成可行動的提示"""
+    m=(msg or "").strip()
+    if "a terminal is required" in m or "no askpass" in m.lower():
+        m+="\n   → 請在「終端機」直接執行，或先執行 sudo -v，或設定 SD_SUDO_PW"
+    elif any(s in m for s in ("incorrect password","no password was provided","Sorry, try again","3 incorrect")):
+        m+="\n   → 密碼錯誤或已取消輸入 sudo 密碼"
+    return m
 
 def _sha256_file(p):
     h=hashlib.sha256()
@@ -36,11 +122,11 @@ def _save_json(p,obj):
         tmp="/tmp/_alloc.json"
         with open(tmp,"w") as f:
             json.dump(obj,f,indent=2)
-        r=R(["sudo","cp",tmp,p])
+        r=_sudo(["cp",tmp,os.path.abspath(p)])
         try: os.unlink(tmp)
         except: pass
         if r.returncode==0: return True
-        msg=(r.stderr or r.stdout or "sudo cp failed").strip()
+        msg=_sudo_err(r.stderr or r.stdout or "sudo cp failed")
         print("⚠️ alloc.json 更新失敗: {}".format(msg))
         return False
 
@@ -102,18 +188,30 @@ def _fmt(dev, cluster_kb=8):
     unit_bytes = cluster_kb * 1024
     spc = unit_bytes // S
     if OS=="Darwin":
+        # 先確認拿到 root，避免 eraseDisk 之後才失敗留下半殘的卡
+        pre=_sudo(["true"])
+        if pre.returncode!=0:
+            msg=_sudo_err(pre.stderr or pre.stdout or "sudo failed")
+            print("❌ 無法取得管理員權限（磁碟未變更）: {}".format(msg))
+            return False
         R(["diskutil","unmountDisk",dev])
         r=R(["diskutil","eraseDisk","FAT32","SDCARD","MBRFormat",dev])
         if r.returncode!=0:
-            msg=(r.stderr or r.stdout or "diskutil eraseDisk failed").strip()
-            print("❌ eraseDisk 失敗: {}".format(msg))
-            return False
+            msg=(r.stderr or r.stdout or "").strip()
+            # diskutil 有時需要 root（沒有 GUI 授權對話框時）
+            r=_sudo(["diskutil","eraseDisk","FAT32","SDCARD","MBRFormat",dev])
+            if r.returncode!=0:
+                msg=_sudo_err(msg or r.stderr or r.stdout or "diskutil eraseDisk failed")
+                print("❌ eraseDisk 失敗: {}".format(msg))
+                return False
         R(["diskutil","unmountDisk",dev])
         part = dev + "s1"
-        r2=R(["sudo","newfs_msdos","-F","32","-c",str(spc),part])
+        print("重建 FAT32 檔案系統 (cluster {}KB = {} sectors/cluster)...".format(cluster_kb,spc))
+        r2=_sudo(["newfs_msdos","-F","32","-c",str(spc),part])
         if r2.returncode!=0:
-            msg=(r2.stderr or r2.stdout or "newfs_msdos failed").strip()
+            msg=_sudo_err(r2.stderr or r2.stdout or "newfs_msdos failed")
             print("❌ newfs_msdos 失敗 (cluster {}KB = {} sectors/cluster): {}".format(cluster_kb,spc,msg))
+            R(["diskutil","mountDisk",dev])
             return False
         return True
     elif OS=="Windows":
@@ -233,8 +331,15 @@ def _w(dev,data,off):
         import shutil; pv=shutil.which("pv")
         tmp="/tmp/_ul.bin"
         open(tmp,"wb").write(data.ljust(sz,b"\x00"))
-        if pv: RS("sudo dd if="+tmp+" bs=512 2>/dev/null | "+pv+" -s "+str(sz)+" 2>/dev/null | sudo dd of="+dev+" bs=512 seek="+str(off)+" conv=fsync 2>/dev/null")
-        else: RS("sudo dd if="+tmp+" of="+dev+" bs=512 seek="+str(off)+" conv=fsync 2>/dev/null")
+        # 整條 pipeline 放進同一個 root shell：避免兩個 sudo 各自要密碼
+        cmd="dd if={} bs=512 2>/dev/null".format(tmp)
+        if pv: cmd+=" | {} -s {} 2>/dev/null".format(pv,sz)
+        cmd+=" | dd of={} bs=512 seek={} conv=fsync 2>/dev/null".format(dev,off)
+        r=_sudo_sh(cmd)
+        if r.returncode!=0:
+            print("❌ 寫入失敗: {}".format(_sudo_err(r.stderr or r.stdout)))
+            return False
+        return True
     elif OS=="Windows":
         buf=data.ljust(sz,b"\x00")
         k=_win_k()
@@ -266,8 +371,18 @@ def _r(dev,off,cnt,out):
     sz=cnt*S
     if OS=="Darwin":
         pv=shutil.which("pv")
-        if pv: RS("sudo dd if="+dev+" bs=512 skip="+str(off)+" count="+str(cnt)+" 2>/dev/null | "+pv+" -s "+str(sz)+" > "+out)
-        else: RS("sudo dd if="+dev+" of="+out+" bs=512 skip="+str(off)+" count="+str(cnt)+" 2>/dev/null")
+        cmd="dd if={} bs=512 skip={} count={} 2>/dev/null".format(dev,off,cnt)
+        if pv: cmd+=" | {} -s {} 2>/dev/null".format(pv,sz)
+        # dd 在 root shell 內跑，但輸出檔由本使用者 shell 建立（不會變 root 擁有）
+        r=_sudo_sh(cmd,stdout_path=out)
+        if r.returncode!=0:
+            print("❌ 讀取失敗: {}".format(_sudo_err(r.stderr or r.stdout)))
+            return False
+        got=os.path.getsize(out) if os.path.exists(out) else -1
+        if got!=sz:
+            print("❌ 讀取不完整: {} / {} bytes".format(got,sz))
+            return False
+        return True
     elif OS=="Windows":
         import ctypes; from ctypes import wintypes
         k=_win_k(); letters=_win_letters(dev)
@@ -288,6 +403,7 @@ def _r(dev,off,cnt,out):
                         k.CloseHandle(h)
         finally:
             _win_unlock(k,lock_handles)
+        return True
 
 def _r_mem(dev,off,cnt):
     """Read sectors to bytes (chunked, persistent lock)"""
@@ -457,7 +573,15 @@ def DL(dev):
     out=out.strip().strip('"').strip("'")
     if os.path.exists(out):
         if I("⚠️ 覆蓋? (yes/no): ") is None: return
-    _unmount(dev); _r(dev,sec,cnt,out)
+    _unmount(dev)
+    # 先寫 .part，成功才覆蓋，避免失敗時把原檔清空
+    part_out=out+".part"
+    if not _r(dev,sec,cnt,part_out):
+        try: os.unlink(part_out)
+        except OSError: pass
+        print("❌ 下載失敗（原檔未變更）")
+        return
+    os.replace(part_out,out)
     abspath=os.path.abspath(out)
     d=open(out,"rb").read()
     print("\n✅ {} bytes".format(len(d)))
@@ -547,11 +671,10 @@ try:
 finally: os.close(fd)
 json.dump({"errors":errors,"sha256":h.hexdigest() if not errors else ""},open(sys.argv[4],"w"))
 '''
-            r = SP.run(["sudo", sys.executable, "-c", helper_py,
-                        rdev, info_tmp, data_tmp, result_tmp, str(len(data))],
-                       capture_output=True, text=True)
+            r = _sudo([sys.executable, "-c", helper_py,
+                        rdev, info_tmp, data_tmp, result_tmp, str(len(data))])
             if r.returncode != 0:
-                fail_at = "raw I/O helper failed: {}".format((r.stderr + r.stdout).strip())
+                fail_at = _sudo_err((r.stderr or "") + (r.stdout or "") or "raw I/O helper failed")
             else:
                 result = json.load(open(result_tmp))
                 if result["errors"]:
@@ -662,6 +785,10 @@ def _is_admin():
 
 def main():
     print("\nSD 卡工具 (OS: {})\n{}".format(OS,"="*50))
+    if OS=="Darwin" and not sys.stdin.isatty():
+        print("ℹ️  stdin 不是終端機：需要 root 的操作（格式化/讀寫）")
+        print("   會改用 askpass（先試 /dev/tty，否則彈出 macOS 密碼視窗）。")
+        print("   也可用 SD_SUDO_PW=... 預先提供密碼。")
     if OS=="Windows" and not _is_admin():
         print("\n⚠️  需要管理員權限才能格式化 / 讀寫 SD 卡。")
         print("    請『關閉此視窗』，然後：")
